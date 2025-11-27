@@ -1,0 +1,442 @@
+Estou usando o python 3.13.3
+melhorar a otimizaçao
+
+
+#282a36
+
+#ffcfce
+
+import streamlit as st
+import numpy as np
+import pulp
+
+# ---------------------------
+# Tema baseado no darcula, cores tiradas da cabeça
+# ---------------------------
+st.set_page_config(page_title="Otimizador com Simplex Tableau", layout="wide", initial_sidebar_state="expanded")
+
+DARCUla_CSS = """
+<style>
+body { background-color:#2B2B2B; color: #E6E1DC; }
+.stApp { background-color:#2B2B2B; color:#E6E1DC; }
+[data-testid="stSidebar"] { background-color:#232323; }
+h1, h2, h3 { color: #F8F8F2; }
+.stButton>button { background-color:#3C3F41; color:#E6E1DC; }
+.stButton>button:hover { background-color:#4B4F51; }
+</style>
+"""
+st.markdown(DARCUla_CSS, unsafe_allow_html=True)
+
+# ---------------------------
+# Helpers
+# ---------------------------
+def parse_vector(text):
+    return np.array(list(map(float, text.strip().split(','))))
+
+def parse_matrix(text):
+    rows = [r.strip() for r in text.split(';') if r.strip()]
+    return np.array([list(map(float, r.split(','))) for r in rows])
+
+def solve_primal(c, A, b, signs):
+    n = len(c)
+    prob = pulp.LpProblem('Primal', pulp.LpMaximize)
+    x = [pulp.LpVariable(f"x{i+1}", lowBound=0) for i in range(n)]
+    prob += pulp.lpSum(c[i] * x[i] for i in range(n))
+
+    for i in range(len(b)):
+        expr = pulp.lpSum(A[i][j] * x[j] for j in range(n))
+        name = f"R{i+1}"
+        if signs[i] == "<=": prob += (expr <= b[i]), name
+        elif signs[i] == ">=": prob += (expr >= b[i]), name
+        else: prob += (expr == b[i]), name
+
+    prob.solve(pulp.PULP_CBC_CMD(msg=False))
+
+    xopt = np.array([v.value() for v in x], float)
+    zopt = pulp.value(prob.objective)
+    duals = np.array([prob.constraints[f"R{i+1}"].pi for i in range(len(b))], float)
+    return xopt, zopt, duals
+
+def check_viability(delta):
+    d1, d2, d3 = delta
+    v1 = 2*d1 - 0.5*d3 + 250
+    v2 = -d1 + d2 + 350
+    v3 = -d1 + 0.5*d3
+    return (v1>=0, v2>=0, v3>=0, v1, v2, v3)
+
+# ---------------------------
+# Sidebar
+# ---------------------------
+st.sidebar.title("Entrada de dados")
+with st.sidebar:
+    c_input = st.text_input("LUCRO", "80,70,100,16")
+    A_input = st.text_area("QUADRO 1 ", "1,1,1,4; 0,1,1,2; 3,2,4,0")
+    b_input = st.text_input("LADO DIREITO", "250,600,500")
+    signs_input = st.text_input("SINAIS", "<=,<=,<=" )
+
+    st.markdown("---")
+    st.subheader("Condição de viabilidade 1")
+    delta1_input = st.text_input("Dobrar o estoque de tábuas", "250,0,0")
+
+    st.subheader("Condição de viabilidade 2")
+    delta2_input = st.text_input("Reduzir os estoques em 10%", "-25,-60,-50")
+
+# ---------------------------
+# Header
+# ---------------------------
+col1, col2 = st.columns([1,1])
+with col1:
+    st.markdown("<h1>PROBLEMA: <span style='font-weight:400'>FÁBRICA DE MÓVEIS</span></h1>", unsafe_allow_html=True)
+with col2:
+    st.markdown("<div style='text-align:right'>Desenvolvido por Lilyan Oliveira, 301GES</div>", unsafe_allow_html=True)
+
+st.markdown("---")
+
+# ---------------------------
+# Resolver
+# ---------------------------
+if st.button("▶ Executar Modelo e Viabilidades"):
+    try:
+        c = parse_vector(c_input)
+        A = parse_matrix(A_input)
+        bvec = parse_vector(b_input)
+        signs = [s.strip() for s in signs_input.split(',')]
+
+        xopt, zopt, y = solve_primal(c, A, bvec, signs)
+
+        st.subheader("Valores ótimos")
+        st.write("Recursos* =", xopt)
+        st.write("Z* =", zopt)
+        st.write("Preços-sombra =", y)
+
+        # ---------- Viabilidade 1 ----------
+        delta1 = parse_vector(delta1_input)
+        ok1, ok2, ok3, v1, v2, v3 = check_viability(delta1)
+
+        st.subheader("Viabilidade 1")
+        st.write(f" {delta1}")
+        st.write(f"1) {v1:.3f} -> {'OK' if ok1 else 'FALHA'}")
+        st.write(f"2) {v2:.3f} -> {'OK' if ok2 else 'FALHA'}")
+        st.write(f"3) {v3:.3f} -> {'OK' if ok3 else 'FALHA'}")
+
+        if ok1 and ok2 and ok3:
+            b_new = bvec + delta1
+            _, znew, _ = solve_primal(c, A, b_new, signs)
+            st.success("Base mantida — alteração viável.")
+            st.write("Novo lucro =", znew)
+        else:
+            st.error("Não é viável — alteraria a base ótima.")
+
+        # ---------- Viabilidade 2 ----------
+        delta2 = parse_vector(delta2_input)
+        ok1, ok2, ok3, v1, v2, v3 = check_viability(delta2)
+
+        st.subheader("Viabilidade 2")
+        st.write(f"{delta2}")
+        st.write(f"1) {v1:.3f} -> {'OK' if ok1 else 'FALHA'}")
+        st.write(f"2) {v2:.3f} -> {'OK' if ok2 else 'FALHA'}")
+        st.write(f"3) {v3:.3f} -> {'OK' if ok3 else 'FALHA'}")
+
+        if ok1 and ok2 and ok3:
+            b_new2 = bvec + delta2
+            _, znew2, _ = solve_primal(c, A, b_new2, signs)
+            st.success("Base mantida — proposta viável.")
+            st.write("Novo lucro =", znew2)
+        else:
+            st.error("Não é viável.")
+
+    except Exception as e:
+        st.exception(e)
+
+# ---------------------------
+# Footer
+# ---------------------------
+st.markdown("---")
+st.markdown("<div style='font-size:12px;'>M210 - OTIMIZAÇÃO | 2025.2</div>", unsafe_allow_html=True)
+
+
+
+
+# Importação das bibliotecas necessárias
+import streamlit as st  # Framework para criar aplicações web
+import numpy as np      # Biblioteca para cálculos numéricos e arrays
+import pulp            # Biblioteca para otimização linear (implementa Simplex)
+
+# ---------------------------
+# Configuração da Página
+# ---------------------------
+st.set_page_config(
+    page_title="Otimizador com Simplex Tableau", 
+    layout="wide", 
+    initial_sidebar_state="expanded"
+)
+# Define o título, layout amplo e sidebar expandido por padrão
+
+# ---------------------------
+# CSS Personalizado
+# ---------------------------
+CUSTOM_CSS = """
+<style>
+/* Define cores e fontes principais */
+body, .stApp {
+    background-color: #1b1e2b !important;  /* Cor de fundo escura */
+    color: #f2f2f2 !important;             /* Cor do texto */
+    font-family: 'Segoe UI', sans-serif;   /* Fonte moderna */
+}
+
+/* Cria efeito de fundo quadriculado sutil */
+.stApp {
+    background-image:
+        linear-gradient(rgba(255,255,255,0.04) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255,255,255,0.04) 1px, transparent 1px);
+    background-size: 32px 32px;  /* Tamanho dos quadrados */
+}
+
+/* Estiliza o cabeçalho superior */
+header, [data-testid="stHeader"] {
+    background: #1b1e2b;
+    border-top: 6px solid #b388ff;  /* Borda colorida no topo */
+}
+
+/* Estiliza títulos principais */
+h1 {
+    font-size: 42px !important;
+    font-weight: 700 !important;
+    color: #ffffff !important;
+    margin-bottom: 0;
+}
+h1 span { color: #d9a6ab !important; }  /* Cor diferente para spans */
+h2, h3 { color: #ffffff !important; }
+
+/* Sidebar com fundo mais escuro */
+[data-testid="stSidebar"] {
+    background-color: #161822 !important;
+    color: #ffffff !important;
+    padding-top: 20px;
+    border-right: 1px solid rgba(255,255,255,0.08);
+}
+
+/* Campos de entrada de texto */
+.stTextInput > div > div input,
+.stTextArea textarea {
+    background: rgba(255,255,255,0.05) !important;  /* Fundo semi-transparente */
+    color: #ffffff !important;
+    border: 1px solid rgba(255,255,255,0.15) !important;
+    border-radius: 6px !important;
+}
+
+/* Efeito hover nos campos */
+.stTextArea textarea:hover,
+.stTextInput > div > div input:hover {
+    border-color: #b388ff !important;  /* Borda roxa ao passar mouse */
+}
+
+/* Estilização de botões */
+.stButton > button {
+    background: #292c3c !important;
+    border: 1px solid #b388ff !important;
+    color: #ffffff !important;
+    padding: 8px 20px;
+    border-radius: 6px;
+    transition: 0.2s;  /* Transição suave */
+}
+.stButton > button:hover {
+    background: #3d4160 !important;
+    border-color: #d9a6ab !important;
+    transform: scale(1.02);  /* Efeito de zoom suave */
+}
+</style>
+"""
+# Aplica o CSS personalizado na página
+st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
+
+# ---------------------------
+# Funções Auxiliares (Helpers)
+# ---------------------------
+
+def parse_vector(text):
+    """
+    Converte string de números separados por vírgula em vetor NumPy
+    Exemplo: "1,2,3" → array([1., 2., 3.])
+    """
+    return np.array(list(map(float, text.strip().split(','))))
+
+def parse_matrix(text):
+    """
+    Converte string em matriz NumPy
+    Formato: linhas separadas por ';', valores por ','
+    Exemplo: "1,2;3,4" → array([[1.,2.],[3.,4.]])
+    """
+    rows = [r.strip() for r in text.split(';') if r.strip()]  # Divide linhas
+    return np.array([list(map(float, r.split(','))) for r in rows])  # Converte cada linha
+
+def solve_primal(c, A, b, signs):
+    """
+    Resolve problema de programação linear primal
+    c: vetor de coeficientes da função objetivo
+    A: matriz de coeficientes das restrições
+    b: vetor de termos independentes
+    signs: lista de sinais das restrições ('<=', '>=', '==')
+    """
+    n = len(c)  # Número de variáveis de decisão
+    
+    # Cria o problema de otimização (maximização)
+    prob = pulp.LpProblem('Primal', pulp.LpMaximize)
+    
+    # Cria variáveis de decisão não-negativas
+    x = [pulp.LpVariable(f"x{i+1}", lowBound=0) for i in range(n)]
+    
+    # Define função objetivo: maximizar c*x
+    prob += pulp.lpSum(c[i] * x[i] for i in range(n))
+    
+    # Adiciona restrições
+    for i in range(len(b)):
+        expr = pulp.lpSum(A[i][j] * x[j] for j in range(n))  # Expressão da restrição
+        name = f"R{i+1}"  # Nome da restrição
+        
+        # Adiciona restrição conforme o sinal
+        if signs[i] == "<=": 
+            prob += (expr <= b[i]), name
+        elif signs[i] == ">=": 
+            prob += (expr >= b[i]), name
+        else: 
+            prob += (expr == b[i]), name
+    
+    # Resolve o problema (msg=False silencia o solver)
+    prob.solve(pulp.PULP_CBC_CMD(msg=False))
+    
+    # Extrai resultados
+    xopt = np.array([v.value() for v in x], float)  # Solução ótima
+    zopt = pulp.value(prob.objective)  # Valor ótimo da função objetivo
+    duals = np.array([prob.constraints[f"R{i+1}"].pi for i in range(len(b))], float)  # Preços-sombra
+    
+    return xopt, zopt, duals
+
+def check_viability(delta):
+    """
+    Verifica viabilidade de alterações nos recursos
+    delta: vetor de alterações propostas
+    Retorna tupla com: (condição1, condição2, condição3, valor1, valor2, valor3)
+    """
+    d1, d2, d3 = delta  # Desempacota as alterações
+    
+    # Calcula condições de viabilidade (regras específicas do problema)
+    v1 = 2*d1 - 0.5*d3 + 250
+    v2 = -d1 + d2 + 350
+    v3 = -d1 + 0.5*d3
+    
+    # Retorna se cada condição é satisfeita e seus valores
+    return (v1>=0, v2>=0, v3>=0, v1, v2, v3)
+
+# ---------------------------
+# Sidebar (Entrada de Dados)
+# ---------------------------
+st.sidebar.title("Entrada de dados")
+
+# Container para organizar os inputs na sidebar
+with st.sidebar:
+    # Inputs para o problema principal
+    c_input = st.text_input("LUCRO", "80,70,100,16")  # Coeficientes da função objetivo
+    A_input = st.text_area("QUADRO 1", "1,1,1,4; 0,1,1,2; 3,2,4,0")  # Matriz de restrições
+    b_input = st.text_input("LADO DIREITO", "250,600,500")  # Recursos disponíveis
+    signs_input = st.text_input("SINAIS", "<=,<=,<=")  # Sinais das restrições
+
+    # Linha divisória
+    st.markdown("---")
+    
+    # Inputs para análise de sensibilidade
+    st.subheader("Condição de viabilidade 1")
+    delta1_input = st.text_input("Dobrar o estoque de tábuas", "250,0,0")
+    
+    st.subheader("Condição de viabilidade 2")
+    delta2_input = st.text_input("Reduzir os estoques em 10%", "-25,-60,-50")
+
+# ---------------------------
+# Cabeçalho Principal
+# ---------------------------
+# Cria duas colunas para layout
+col1, col2 = st.columns([1,1])
+
+with col1:
+    # Título principal com destaque colorido
+    st.markdown("<h1>PROBLEMA: <span>FÁBRICA DE MÓVEIS</span></h1>", unsafe_allow_html=True)
+
+with col2:
+    # Créditos dos desenvolvedores alinhados à direita
+    st.markdown("<div style='text-align:right'>Desenvolvido por Lilyan Oliveira, 301GES e Felipe Inácio, 181GES</div>", unsafe_allow_html=True)
+
+# Linha divisória
+st.markdown("---")
+
+# ---------------------------
+# Execução Principal
+# ---------------------------
+# Botão que dispara todo o processamento
+if st.button("▶ Executar Modelo e Viabilidades"):
+    try:
+        # Converte inputs para estruturas numéricas
+        c = parse_vector(c_input)        # Vetor de lucros
+        A = parse_matrix(A_input)        # Matriz de coeficientes
+        bvec = parse_vector(b_input)     # Vetor de recursos
+        signs = [s.strip() for s in signs_input.split(',')]  # Lista de sinais
+
+        # Resolve o problema de otimização
+        xopt, zopt, y = solve_primal(c, A, bvec, signs)
+
+        # Exibe resultados principais
+        st.subheader("Valores ótimos")
+        st.write("Recursos* =", xopt)      # Solução ótima (valores das variáveis)
+        st.write("Z* =", zopt)             # Lucro máximo
+        st.write("Preços-sombra =", y)     # Sensibilidade dos recursos
+
+        # --- Análise de Viabilidade 1 ---
+        delta1 = parse_vector(delta1_input)  # Converte alteração proposta
+        # Verifica condições de viabilidade
+        ok1, ok2, ok3, v1, v2, v3 = check_viability(delta1)
+
+        st.subheader("Viabilidade 1")
+        st.write(delta1)  # Mostra a alteração proposta
+        
+        # Exibe resultado de cada condição
+        st.write(f"1) {v1:.3f} -> {'OK' if ok1 else 'FALHA'}")
+        st.write(f"2) {v2:.3f} -> {'OK' if ok2 else 'FALHA'}")
+        st.write(f"3) {v3:.3f} -> {'OK' if ok3 else 'FALHA'}")
+
+        # Se todas condições são satisfeitas
+        if ok1 and ok2 and ok3:
+            b_new = bvec + delta1  # Aplica a alteração
+            _, znew, _ = solve_primal(c, A, b_new, signs)  # Recalcula
+            st.success("Base mantida — alteração viável.")
+            st.write("Novo lucro =", znew)
+        else:
+            st.error("Não é viável — alteraria a base ótima.")
+
+        # --- Análise de Viabilidade 2 ---
+        # Processo idêntico para segunda análise
+        delta2 = parse_vector(delta2_input)
+        ok1, ok2, ok3, v1, v2, v3 = check_viability(delta2)
+
+        st.subheader("Viabilidade 2")
+        st.write(delta2)
+        st.write(f"1) {v1:.3f} -> {'OK' if ok1 else 'FALHA'}")
+        st.write(f"2) {v2:.3f} -> {'OK' if ok2 else 'FALHA'}")
+        st.write(f"3) {v3:.3f} -> {'OK' if ok3 else 'FALHA'}")
+
+        if ok1 and ok2 and ok3:
+            b_new2 = bvec + delta2
+            _, znew2, _ = solve_primal(c, A, b_new2, signs)
+            st.success("Base mantida — proposta viável.")
+            st.write("Novo lucro =", znew2)
+        else:
+            st.error("Não é viável.")
+
+    # Tratamento de erros
+    except Exception as e:
+        st.exception(e)  # Exibe erro detalhado
+
+# ---------------------------
+# Rodapé
+# ---------------------------
+st.markdown("---")
+# Informação institucional
+st.markdown("<div style='font-size:12px;'>M210 - OTIMIZAÇÃO | 2025.2</div>", unsafe_allow_html=True)
